@@ -176,6 +176,7 @@
       transports: {TROUTER: [{context: '', path: state.surl, ttl: 3600}]},
     };
     const response = await fetch(REGISTRAR, {
+      redirect: 'error',
       method: 'POST', body: JSON.stringify(body),
       headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True',
         'Content-Type': 'application/json', Accept: 'application/json, text/javascript'},
@@ -314,6 +315,7 @@
       if (state.token) {
         try {
           const response = await fetch(`${REGISTRAR}/${state.epid}`, {
+            redirect: 'error',
             method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
           unregistered = response.status;
         } catch (error) {}

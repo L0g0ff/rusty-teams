@@ -87,6 +87,11 @@ impl Ams {
 
     /// Reads an AMS image view such as `.../v1/objects/{id}/views/imgo` with the Skype token.
     pub async fn download_image(&self, url: &str) -> Result<LinkImage> {
+        if !session::https_destination(url).is_some_and(|url| {
+            url.path().starts_with("/v1/objects/") && crate::links::is_ams_image_url(url.as_str())
+        }) {
+            return Err(session::Error::CredentialDestination.into());
+        }
         let answer = self
             .session
             .run_with_token(

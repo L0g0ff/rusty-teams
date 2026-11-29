@@ -3,6 +3,7 @@ if (skypeCache.chatService) headers['x-csendpoint'] = skypeCache.chatService;
 try {
   const response = await fetch(args.url, {
     method: args.method,
+    redirect: 'error',
     headers,
     body: args.body === null ? undefined : JSON.stringify(args.body),
   });

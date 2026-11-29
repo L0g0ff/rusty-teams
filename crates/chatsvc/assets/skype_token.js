@@ -6,6 +6,7 @@ if (!skypeCache.token || skypeCache.expires <= Date.now() + 60000) {
   try {
     response = await fetch('https://teams.cloud.microsoft/api/authsvc/v1.0/authz', {
       method: 'POST',
+      redirect: 'error',
       headers: {Authorization: 'Bearer ' + spaces.token},
     });
   } catch (error) {

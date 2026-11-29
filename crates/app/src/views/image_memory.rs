@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    App, AppContext, Entity, EntityId, Global, ImageCacheError, ImageCacheItem, ImageSource,
+    App, AppContext, Entity, EntityId, Global, Image, ImageCacheError, ImageCacheItem, ImageSource,
     RenderImage, Resource, Window, hash,
 };
 use image::imageops::FilterType;
@@ -26,6 +27,13 @@ pub fn bounded(source: impl Into<ImageSource>) -> ImageSource {
     }
 }
 
+pub fn card_asset(url: &str) -> Option<ImageSource> {
+    let url = teams_core::card_asset_url(url)?.to_string();
+    Some(ImageSource::Custom(Arc::new(move |window, cx| {
+        load(Request::CardAsset(&url), window, cx)
+    })))
+}
+
 /// Like [`bounded`], but a still picture is decoded scaled down to at most [`PREVIEW_EDGE`] pixels, for thumbnails of full-size photos.
 pub fn preview(path: PathBuf) -> ImageSource {
     let path: Arc<Path> = path.into();
@@ -38,6 +46,7 @@ pub fn preview(path: PathBuf) -> ImageSource {
 enum Request<'a> {
     Full(&'a Resource),
     Preview(&'a Arc<Path>),
+    CardAsset(&'a str),
 }
 
 struct SharedImages(Entity<BoundedImages>);
@@ -64,7 +73,7 @@ fn load(
 enum Pixels {
     Item(ImageCacheItem),
     Decoding { waiting: Vec<EntityId> },
-    Decoded(Arc<RenderImage>),
+    Decoded(Result<Arc<RenderImage>, ImageCacheError>),
 }
 
 struct Entry {
@@ -92,15 +101,35 @@ impl BoundedImages {
         let key = match request {
             Request::Full(resource) => hash(resource),
             Request::Preview(path) => hash(&(path, PREVIEW_EDGE)),
+            Request::CardAsset(url) => hash(&("card asset", url)),
         };
         let entry = self.entries.entry(key).or_insert_with(|| Entry {
             pixels: match request {
                 Request::Full(resource) => Pixels::Item(ImageCacheItem::new(resource, cx)),
                 Request::Preview(path) => {
-                    start_preview(handle, key, path.clone(), cx);
-                    Pixels::Decoding {
-                        waiting: Vec::new(),
-                    }
+                    let source = path.clone();
+                    let decoded = cx.background_executor().spawn(async move {
+                        decode_preview(&source)
+                            .map(Arc::new)
+                            .ok_or_else(unavailable_image)
+                    });
+                    start_decode(handle, key, decoded, Some(path.clone()), cx)
+                }
+                Request::CardAsset(url) => {
+                    let url = url.to_owned();
+                    let renderer = cx.svg_renderer();
+                    let photo = app_base::runtime::spawn(async move {
+                        teams_core::download_card_asset(&url).await
+                    });
+                    let decoded = cx.background_executor().spawn(async move {
+                        let photo = photo.await.ok().flatten().ok_or_else(unavailable_image)?;
+                        let format = gpui_kit::ImageFormat::from_mime_type(&photo.content_type)
+                            .ok_or_else(unavailable_image)?;
+                        Image::from_bytes(format, photo.bytes)
+                            .to_image_data(renderer)
+                            .map_err(Into::into)
+                    });
+                    start_decode(handle, key, decoded, None, cx)
                 }
             },
             last_use: now,
@@ -116,7 +145,7 @@ impl BoundedImages {
                 }
                 None
             }
-            Pixels::Decoded(image) => Some(Ok(image.clone())),
+            Pixels::Decoded(result) => Some(result.clone()),
         };
         if entry.bytes == 0
             && let Some(Ok(image)) = &result
@@ -127,19 +156,19 @@ impl BoundedImages {
         result
     }
 
-    fn finish_preview(
+    fn finish_decode(
         &mut self,
         key: u64,
-        path: Arc<Path>,
-        decoded: Option<RenderImage>,
+        decoded: Result<Arc<RenderImage>, ImageCacheError>,
+        fallback: Option<Arc<Path>>,
         cx: &mut App,
     ) {
         let Some(entry) = self.entries.get_mut(&key) else {
             return;
         };
-        let pixels = match decoded {
-            Some(image) => Pixels::Decoded(Arc::new(image)),
-            None => Pixels::Item(ImageCacheItem::new(&Resource::Path(path), cx)),
+        let pixels = match (decoded, fallback) {
+            (Err(_), Some(path)) => Pixels::Item(ImageCacheItem::new(&Resource::Path(path), cx)),
+            (result, _) => Pixels::Decoded(result),
         };
         if let Pixels::Decoding { waiting } = std::mem::replace(&mut entry.pixels, pixels) {
             for view in waiting {
@@ -175,21 +204,30 @@ impl BoundedImages {
     }
 }
 
-fn start_preview(handle: &Entity<BoundedImages>, key: u64, path: Arc<Path>, cx: &mut App) {
+fn unavailable_image() -> ImageCacheError {
+    std::io::Error::other("image unavailable").into()
+}
+
+fn start_decode(
+    handle: &Entity<BoundedImages>,
+    key: u64,
+    decoded: impl Future<Output = Result<Arc<RenderImage>, ImageCacheError>> + 'static,
+    fallback: Option<Arc<Path>>,
+    cx: &mut App,
+) -> Pixels {
     let images = handle.downgrade();
     cx.spawn(async move |cx| {
-        let source = path.clone();
-        let decoded = cx
-            .background_executor()
-            .spawn(async move { decode_preview(&source) })
-            .await;
+        let decoded = decoded.await;
         images
             .update(cx, |images, cx| {
-                images.finish_preview(key, path, decoded, cx)
+                images.finish_decode(key, decoded, fallback, cx)
             })
             .ok();
     })
     .detach();
+    Pixels::Decoding {
+        waiting: Vec::new(),
+    }
 }
 
 fn decode_preview(path: &Path) -> Option<RenderImage> {

@@ -173,13 +173,13 @@ impl<R: Remote> SyncEngine<R> {
                 .bot_partners()
                 .profile(&bot_id)
                 .and_then(|profile| profile.image_url.clone());
-            let photo = match image_url {
-                Some(url) => match self.remote.external_image(&url).await {
-                    Ok(photo) => Some(photo),
-                    Err(error) => {
-                        self.report(format!("cannot load a bot icon: {error}"));
-                        continue;
-                    }
+            let photo = match image_url
+                .as_deref()
+                .filter(|url| crate::card_asset_url(url).is_some())
+            {
+                Some(url) => match crate::download_card_asset(url).await {
+                    Some(photo) => Some(photo),
+                    None => continue,
                 },
                 None => None,
             };

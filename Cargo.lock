@@ -9440,6 +9440,7 @@ dependencies = [
  "iana-time-zone",
  "percent-encoding",
  "regex",
+ "reqwest 0.13.5",
  "scraper",
  "serde",
  "serde_json",

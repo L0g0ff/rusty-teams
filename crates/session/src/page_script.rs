@@ -11,8 +11,8 @@ use crate::session::{FETCH_SCRIPT, NOT_GRANTED_PREFIX, Session};
 
 const LOADING_DOCUMENT_DENIAL: &str = "Access is denied for this document";
 const LOADING_DOCUMENT_WAIT: Duration = Duration::from_secs(1);
-const TOKEN_MARKER: &str = "if (!token) return {noToken: true, refreshError, page};";
-const ACQUIRE_CALL: &str = "const {token, refreshError} = await acquire(resource, scope);";
+const TOKEN_MARKER: &str = "if (needsToken && !token) return {noToken: true, refreshError, page};";
+const ACQUIRE_CALL: &str = "const needsToken = ";
 
 /// A JS function expression: `(factory)({marginMs, forceRefresh})` resolves to `acquire(resource, scope)`, which answers `{token, refreshError}`.
 pub fn token_acquirer_script() -> String {
@@ -56,6 +56,7 @@ impl Session {
             "maxBytes": 1,
             "forceRefresh": force_refresh,
             "tenant": self.tenant(),
+            "appOrigins": app.origins(),
         });
         let script = format!(
             "{head}{TOKEN_MARKER}\nconst args = {args};\n{body}\n}})",

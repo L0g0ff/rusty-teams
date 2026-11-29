@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{LinkPreview, first_public_link};
+use teams_core::LinkPreview;
 
 use super::widgets::icon;
 use crate::app_state::AppHandle;
@@ -194,98 +194,9 @@ pub fn meeting_join_chip(id: String, url: String) -> AnyElement {
         .into_any_element()
 }
 
-#[derive(Default)]
-pub struct ComposeLink {
-    url: Option<String>,
-    preview: Option<LinkPreview>,
-    dismissed: Option<String>,
-    pub meeting: Option<String>,
-    pub lookup: Option<Task<()>>,
-}
-
-impl ComposeLink {
-    pub fn shown(&self) -> Option<&LinkPreview> {
-        self.preview.as_ref()
-    }
-
-    /// The link to look up when the draft's link changed.
-    pub fn observe(&mut self, link: Option<String>, draft_blank: bool) -> Option<String> {
-        if draft_blank {
-            self.reset();
-            return None;
-        }
-        let Some(link) = link else {
-            self.url = None;
-            self.preview = None;
-            self.lookup = None;
-            return None;
-        };
-        if self.url.as_deref() == Some(link.as_str()) {
-            return None;
-        }
-        self.preview = None;
-        self.lookup = None;
-        self.url = Some(link.clone());
-        (self.dismissed.as_deref() != Some(link.as_str())).then_some(link)
-    }
-
-    pub fn apply(&mut self, url: &str, preview: Option<LinkPreview>) -> bool {
-        let current = self.url.as_deref() == Some(url) && self.dismissed.as_deref() != Some(url);
-        if current {
-            self.preview = preview;
-        }
-        current
-    }
-
-    pub fn dismiss(&mut self) {
-        self.dismissed = self.url.clone();
-        self.preview = None;
-        self.lookup = None;
-    }
-
-    pub fn restore(&mut self, preview: Option<LinkPreview>) {
-        self.dismissed = None;
-        self.lookup = None;
-        self.url = preview.as_ref().map(|preview| preview.url.clone());
-        self.preview = preview;
-    }
-
-    pub fn reset(&mut self) {
-        *self = ComposeLink::default();
-    }
-}
-
-pub fn draft_link(draft: &teams_core::Draft) -> Option<String> {
-    first_public_link(&draft.to_html()).or_else(|| {
-        draft
-            .plain_text()
-            .split_whitespace()
-            .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
-            .find(|word| {
-                let lower = word.to_ascii_lowercase();
-                (lower.starts_with("http://") || lower.starts_with("https://"))
-                    && teams_core::is_public_link(word)
-            })
-            .map(str::to_owned)
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use teams_core::LinkPreview;
-
-    use super::{ComposeLink, THUMB_MAX_HEIGHT, THUMB_MIN_HEIGHT, draft_link, thumbnail_size};
-
-    fn preview(url: &str) -> LinkPreview {
-        LinkPreview {
-            url: url.to_owned(),
-            title: Some("Title".to_owned()),
-            description: None,
-            image_url: None,
-            image_width: None,
-            image_height: None,
-        }
-    }
+    use super::{THUMB_MAX_HEIGHT, THUMB_MIN_HEIGHT, thumbnail_size};
 
     #[test]
     fn thumbnails_keep_the_aspect_within_bounds() {
@@ -300,85 +211,5 @@ mod tests {
         );
         assert_eq!(thumbnail_size(None, Some((200, 100)), 100.), (100., 50.));
         assert_eq!(thumbnail_size(None, None, 100.), (100., 60.));
-    }
-
-    #[test]
-    fn a_new_link_is_looked_up_once() {
-        let mut link = ComposeLink::default();
-        assert_eq!(
-            link.observe(Some("https://a.example".into()), false),
-            Some("https://a.example".into())
-        );
-        assert_eq!(link.observe(Some("https://a.example".into()), false), None);
-        assert!(link.apply("https://a.example", Some(preview("https://a.example"))));
-        assert!(link.shown().is_some());
-        assert_eq!(
-            link.observe(Some("https://b.example".into()), false),
-            Some("https://b.example".into())
-        );
-        assert!(link.shown().is_none());
-    }
-
-    #[test]
-    fn a_late_answer_for_an_old_link_is_ignored() {
-        let mut link = ComposeLink::default();
-        link.observe(Some("https://a.example".into()), false);
-        link.observe(Some("https://b.example".into()), false);
-        assert!(!link.apply("https://a.example", Some(preview("https://a.example"))));
-        assert!(link.shown().is_none());
-    }
-
-    #[test]
-    fn a_dismissed_link_stays_hidden_until_the_link_changes_or_the_draft_clears() {
-        let mut link = ComposeLink::default();
-        link.observe(Some("https://a.example".into()), false);
-        link.apply("https://a.example", Some(preview("https://a.example")));
-        link.dismiss();
-        assert!(link.shown().is_none());
-        assert_eq!(link.observe(Some("https://a.example".into()), false), None);
-        assert_eq!(link.observe(None, false), None);
-        assert_eq!(link.observe(Some("https://a.example".into()), false), None);
-        assert!(!link.apply("https://a.example", Some(preview("https://a.example"))));
-        assert_eq!(
-            link.observe(Some("https://b.example".into()), false),
-            Some("https://b.example".into())
-        );
-        link.dismiss();
-        assert_eq!(link.observe(None, true), None);
-        assert_eq!(
-            link.observe(Some("https://b.example".into()), false),
-            Some("https://b.example".into())
-        );
-    }
-
-    #[test]
-    fn removing_the_link_removes_the_card() {
-        let mut link = ComposeLink::default();
-        link.observe(Some("https://a.example".into()), false);
-        link.apply("https://a.example", Some(preview("https://a.example")));
-        assert_eq!(link.observe(None, false), None);
-        assert!(link.shown().is_none());
-    }
-
-    #[test]
-    fn restoring_a_sent_preview_shows_it_without_a_new_lookup() {
-        let mut link = ComposeLink::default();
-        link.restore(Some(preview("https://a.example")));
-        assert!(link.shown().is_some());
-        assert_eq!(link.observe(Some("https://a.example".into()), false), None);
-        assert!(link.shown().is_some());
-    }
-
-    #[test]
-    fn finds_anchors_and_bare_urls_in_a_draft() {
-        let marked = teams_core::Draft::from_markdown("see [docs](https://docs.example/a) now");
-        assert_eq!(
-            draft_link(&marked).as_deref(),
-            Some("https://docs.example/a")
-        );
-        let bare = teams_core::Draft::plain("go to https://b.example/x, ok");
-        assert_eq!(draft_link(&bare).as_deref(), Some("https://b.example/x"));
-        let internal = teams_core::Draft::plain("https://contoso.sharepoint.com/x");
-        assert_eq!(draft_link(&internal), None);
     }
 }

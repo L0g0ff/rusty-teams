@@ -3,6 +3,7 @@ const auth = {Authorization: 'skype_token ' + skypeCache.token, 'x-ms-client-ver
 try {
   const created = await fetch(objects, {
     method: 'POST',
+    redirect: 'error',
     headers: {...auth, 'Content-Type': 'application/json', Accept: 'application/json'},
     body: JSON.stringify({
       type: 'pish/image',
@@ -16,6 +17,7 @@ try {
   const bytes = Uint8Array.from(atob(args.base64), (character) => character.charCodeAt(0));
   const stored = await fetch(objects + encodeURIComponent(id) + '/content/imgpsh', {
     method: 'PUT',
+    redirect: 'error',
     headers: {...auth, 'Content-Type': 'application/octet-stream', 'Content-Range': `bytes 0-${bytes.length - 1}/${bytes.length}`},
     body: bytes,
   });

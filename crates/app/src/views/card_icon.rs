@@ -1,4 +1,4 @@
-use crate::views::image_memory::bounded;
+use crate::views::image_memory::card_asset;
 use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use teams_core::{CardActionIcon, CardIcon, IconSize};
@@ -145,17 +145,17 @@ pub fn icon_view(card_icon: &CardIcon) -> AnyElement {
     )
 }
 
-pub fn action_icon_view(action_icon: &CardActionIcon) -> AnyElement {
-    match action_icon {
+pub fn action_icon_view(action_icon: &CardActionIcon) -> Option<AnyElement> {
+    Some(match action_icon {
         CardActionIcon::Named(name) => glyph_view(name, ACTION_ICON_SIZE, theme::accent_text()),
-        CardActionIcon::Url(url) => img(bounded(url.clone()))
+        CardActionIcon::Url(url) => img(card_asset(url)?)
             .size(px(ACTION_ICON_SIZE))
             .flex_none()
             .object_fit(ObjectFit::Contain)
             .with_loading(|| div().into_any_element())
             .with_fallback(|| div().into_any_element())
             .into_any_element(),
-    }
+    })
 }
 
 pub(super) fn glyph_view(name: &str, size: f32, color: Hsla) -> AnyElement {

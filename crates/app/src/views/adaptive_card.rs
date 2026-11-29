@@ -1,4 +1,4 @@
-use crate::views::image_memory::bounded;
+use crate::views::image_memory::card_asset;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -56,7 +56,7 @@ const IMAGE_SET_GAP: f32 = 6.;
 const SMALL_IMAGE: f32 = 40.;
 const MEDIUM_IMAGE: f32 = 80.;
 const LARGE_IMAGE: f32 = 160.;
-const EXTERNAL_IMAGE_SCHEMES: [&str; 2] = ["https://", "http://"];
+
 const ACTION_OVERFLOW_LABEL: &str = "...";
 const ACTION_OVERFLOW_TOOLTIP: &str = "More actions";
 const OVERFLOW_PANEL_PADDING: f32 = 4.;
@@ -193,9 +193,12 @@ pub fn card_view(card: &AdaptiveCard, scope: &CardScope, cx: &App) -> AnyElement
                     handler(cx)
                 })
         })
-        .when_some(card.layout.background_image.clone(), |root, url| {
-            root.child(background_layer(&url, CARD_RADIUS))
-        })
+        .children(
+            card.layout
+                .background_image
+                .as_deref()
+                .and_then(|url| background_layer(url, CARD_RADIUS)),
+        )
         .child(aligned_body(&card.items, &id, &context, &card.layout, true))
         .when(visible_actions, |card_element| {
             card_element.child(div().mt(px(spacing_pixels(CardSpacing::Default))).child(
@@ -222,20 +225,22 @@ fn card_width(card: &AdaptiveCard) -> f32 {
     }
 }
 
-fn background_layer(url: &str, radius: f32) -> AnyElement {
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(radius))
-        .overflow_hidden()
-        .child(
-            img(bounded(url.to_owned()))
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .with_loading(|| div().into_any_element())
-                .with_fallback(|| div().into_any_element()),
-        )
-        .into_any_element()
+fn background_layer(url: &str, radius: f32) -> Option<AnyElement> {
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .overflow_hidden()
+            .child(
+                img(card_asset(url)?)
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .with_loading(|| div().into_any_element())
+                    .with_fallback(|| div().into_any_element()),
+            )
+            .into_any_element(),
+    )
 }
 
 fn aligned_body(
@@ -393,7 +398,11 @@ pub(super) fn container_view(
     bleed: Option<BleedEdges>,
 ) -> Div {
     let tint = container_tint(layout.style);
-    let padded = tint.is_some() || layout.background_image.is_some();
+    let background = layout
+        .background_image
+        .as_deref()
+        .and_then(|url| background_layer(url, CONTAINER_RADIUS));
+    let padded = tint.is_some() || background.is_some();
     let inset = |edge: bool| {
         if edge {
             CARD_PADDING
@@ -424,9 +433,7 @@ pub(super) fn container_view(
             }),
         })
         .when_some(tint, |container, tint| container.bg(tint))
-        .when_some(layout.background_image.clone(), |container, url| {
-            container.child(background_layer(&url, CONTAINER_RADIUS))
-        })
+        .children(background)
         .child(aligned_body(items, id, context, layout, false))
 }
 
@@ -692,26 +699,22 @@ fn image_view(image: &CardImage, id: &str) -> AnyElement {
         .flex_none()
         .overflow_hidden()
         .rounded(radius);
-    if !EXTERNAL_IMAGE_SCHEMES
-        .iter()
-        .any(|scheme| image.url.starts_with(scheme))
-    {
-        return frame.bg(theme::surface_raised()).into_any_element();
-    }
     let alt_text = image.alt_text.clone();
     frame
         .when_some(image.background_color, |frame, color| frame.bg(rgba(color)))
         .when_some(alt_text, |frame, alt_text| {
             frame.tooltip(move |window, cx| Tooltip::new(alt_text.clone()).build(window, cx))
         })
-        .child(
-            img(bounded(image.url.clone()))
+        .child(match card_asset(&image.url) {
+            Some(source) => img(source)
                 .size_full()
                 .rounded(radius)
                 .object_fit(ObjectFit::Cover)
                 .with_loading(move || image_placeholder(radius))
-                .with_fallback(move || image_placeholder(radius)),
-        )
+                .with_fallback(move || image_placeholder(radius))
+                .into_any_element(),
+            None => image_placeholder(radius),
+        })
         .into_any_element()
 }
 
@@ -981,7 +984,7 @@ fn action_label(action: &CardAction, phase: &Option<ActionPhase>, open: bool) ->
 }
 
 fn titled(action: &CardAction, text: String) -> AnyElement {
-    match action.icon.as_ref().map(action_icon_view) {
+    match action.icon.as_ref().and_then(action_icon_view) {
         Some(icon) => h_flex()
             .gap(px(ACTION_ICON_GAP))
             .items_center()

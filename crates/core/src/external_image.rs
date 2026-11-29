@@ -1,9 +1,61 @@
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use graph::Photo;
 use url::Url;
 
 const PROXY_PATH: &str = "/urlp/v1/url/content";
 const PROXY_HOST_SUFFIX: &str = chatsvc::links::LINK_PROXY_HOST_SUFFIX;
 const GIPHY_HOST: &str = "giphy.com";
 const TEAMS_CDN_HOST: &str = chatsvc::teams_cdn::HOST;
+const MAX_CARD_ASSET_BYTES: usize = 8 * 1024 * 1024;
+
+/// Only known Teams CDNs may load assets when a card is shown.
+pub fn card_asset_url(src: &str) -> Option<Url> {
+    let url = Url::parse(src).ok()?;
+    (url.scheme() == "https"
+        && matches!(url.host_str(), Some(TEAMS_CDN_HOST | "res.cdn.office.net"))
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+/// Anonymous fetch, separate from authenticated attachments and public GIFs.
+pub async fn download_card_asset(src: &str) -> Option<Photo> {
+    static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .ok()
+    });
+    let url = card_asset_url(src)?;
+    let mut response = CLIENT.as_ref()?.get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .next()?
+        .trim()
+        .to_owned();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > MAX_CARD_ASSET_BYTES - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(Photo {
+        bytes,
+        content_type,
+    })
+}
 
 /// The direct URL of a GIF or sticker image, `None` when `src` is not one of the known public hosts.
 pub fn external_image_url(src: &str) -> Option<String> {
@@ -49,6 +101,32 @@ fn direct_url(url: &Url) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_assets_only_use_the_teams_cdns() {
+        for url in [
+            "https://statics.teams.cdn.office.net/evergreen-assets/image.png",
+            "https://res.cdn.office.net/teamsappdata/workflows_largeimage.png",
+        ] {
+            assert!(card_asset_url(url).is_some(), "{url}");
+        }
+        for url in [
+            "https://example.invalid/tracker.png",
+            "https://img.youtube.com/vi/example/maxresdefault.jpg",
+            "https://res.cdn.office.net.example.invalid/icon.png",
+            "https://res.cdn.office.net@example.invalid/icon.png",
+            "https://user@res.cdn.office.net/icon.png",
+            "https://res.cdn.office.net:8443/icon.png",
+            "http://res.cdn.office.net/icon.png",
+            "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https://example.invalid",
+            "file:///tmp/icon.png",
+        ] {
+            assert!(card_asset_url(url).is_none(), "{url}");
+        }
+        let gif = "https://media0.giphy.com/media/abc/giphy.gif";
+        assert!(card_asset_url(gif).is_none());
+        assert_eq!(external_image_url(gif).as_deref(), Some(gif));
+    }
 
     #[test]
     fn giphy_and_teams_cdn_pass() {

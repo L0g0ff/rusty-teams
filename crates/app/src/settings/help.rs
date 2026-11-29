@@ -416,8 +416,7 @@ impl HelpView {
 
     fn help_home(&self, cx: &mut Context<Self>) -> Div {
         let info = self.app.read(cx).client_info();
-        let summary = info.markdown();
-        let copy_summary = summary.clone();
+        let copy_summary = info.markdown();
         let logs_path = info.logs_root.clone();
         let bundles_path = info.support_bundles_root.clone();
         let create_app = self.app.clone();
@@ -531,7 +530,7 @@ impl HelpView {
             ))
             .child(control_row(
                 tr("settings.help.open_issue"),
-                tr("settings.help.open_issue_detail"),
+                "danieldaeschle/rusty-teams",
                 text_button("settings-help-issue", tr("settings.help.open_issue_button")).on_click(
                     cx.listener(move |this, _, _, cx| {
                         issue_app.update(cx, |state, cx| {
@@ -546,7 +545,7 @@ impl HelpView {
             ))
             .child(control_row(
                 tr("settings.help.copy_summary"),
-                tr("settings.help.copy_summary_detail"),
+                "client.md",
                 text_button("settings-help-copy", tr("settings.help.copy_button")).on_click(
                     move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy_summary.clone()));

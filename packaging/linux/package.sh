@@ -2,7 +2,6 @@
 # Build and package Rusty Teams for Linux (<arch> is x86_64 or aarch64):
 #
 #   $DIST/rusty-teams-<version>-linux-<arch>.AppImage        any distro with glibc >= the build host's
-#   $DIST/rusty-teams-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
 #   $DIST/rusty-teams-<version>-linux-<arch>.deb             Debian, Ubuntu, Mint, Pop!_OS, ...
 #   $DIST/rusty-teams-<version>-linux-<arch>.rpm             Fedora, openSUSE, RHEL, ...
 #   $DIST/rusty-teams-<version>-linux-<arch>.pkg.tar.zst     Arch Linux
@@ -13,8 +12,8 @@
 # Needs: cargo and the Linux build setup from the README (clang 21+, mold); nfpm for deb/rpm/Arch
 # (https://nfpm.goreleaser.com); objdump (binutils). AppImage tooling is downloaded at verified
 # pins into $CARGO_TARGET_DIR. Build on an old distro (CI: Ubuntu 22.04, glibc 2.35) so the
-# binary runs on newer ones. Optional: desktop-file-validate, appstreamcli, zsyncmake (the zsync
-# package) for the AppImage's .zsync. --skip-build packages $CARGO_TARGET_DIR/release/teams as is.
+# binary runs on newer ones. Optional: desktop-file-validate and appstreamcli.
+# --skip-build packages $CARGO_TARGET_DIR/release/teams as is.
 set -euo pipefail
 # Packaged files and directories get 644/755 whatever the caller's umask.
 umask 022
@@ -34,7 +33,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --skip-build) SKIP_BUILD=1; shift ;;
     --formats) FORMATS="$2"; shift 2 ;;
-    -h | --help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -159,25 +158,13 @@ if has appimage; then
   APPDIR="$(cd "$APPDIR" && pwd)"
   TOOL="$(cd "$(dirname "$TOOL")" && pwd)/$(basename "$TOOL")"
   RUNTIME="$(cd "$(dirname "$RUNTIME")" && pwd)/$(basename "$RUNTIME")"
-  # A .zsync left by an earlier run would hide a missing zsyncmake and describe another file.
+  # Do not leave old update metadata beside the new AppImage.
   rm -f "$OUT.zsync"
-  # Update information: AppImageUpdate, AppImageLauncher and the like read it from the file and
-  # fetch only the blocks that changed in a newer release, through the .zsync published next to
-  # each AppImage on GitHub Releases. `latest` is the newest published release that is not a
-  # pre-release. A fork's builds point at its own releases through GITHUB_REPOSITORY.
-  REPO="${GITHUB_REPOSITORY:-danieldaeschle/rusty-teams}"
-  UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest|rusty-teams-*-linux-$ARCH.AppImage.zsync"
   # Extract-and-run: works without FUSE (containers, CI). The output embeds the static runtime,
-  # so users don't need libfuse2 either. With zsyncmake on the host appimagetool also writes the
-  # .zsync, into its working directory, hence the cd.
+  # so users don't need libfuse2 either. Do not pass --updateinformation or --guess.
   (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream \
-    --runtime-file "$RUNTIME" -u "$UPDATE_INFO" "$APPDIR" "$OUT")
+    --runtime-file "$RUNTIME" "$APPDIR" "$OUT")
   echo "wrote $OUT"
-  if [[ -s "$OUT.zsync" ]]; then
-    echo "wrote $OUT.zsync"
-  else
-    warn "zsyncmake not found, so $OUT.zsync was not written; AppImage delta updates need it"
-  fi
 fi
 
 echo "==> done"

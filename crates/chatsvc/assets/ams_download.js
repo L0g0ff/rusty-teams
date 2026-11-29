@@ -1,5 +1,6 @@
 try {
   const response = await fetch(args.url, {
+    redirect: 'error',
     headers: {Authorization: 'skype_token ' + skypeCache.token, 'x-ms-client-version': '1415/1.0.0.2018090100'},
   });
   if (!response.ok) return {status: response.status, body: (await response.text()).slice(0, 300)};
