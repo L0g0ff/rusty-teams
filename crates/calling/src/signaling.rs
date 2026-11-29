@@ -146,8 +146,14 @@ impl Conversation {
 fn host_of(url: &str) -> Result<&str> {
     url.strip_prefix("https://")
         .and_then(|rest| rest.split(['/', '?']).next())
+        // A browser reads `\\`, `#` and `@` as ending the host: allow none of them here.
+        .filter(|authority| {
+            authority
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".-:".contains(&byte))
+        })
         .map(|authority| authority.split(':').next().unwrap_or(authority))
-        .ok_or_else(|| Error::Signaling("link is not https".into()))
+        .ok_or_else(|| Error::Signaling("link is not a plain https URL".into()))
 }
 
 /// Bearer requests only go to Teams hosts; links come from server answers.
@@ -1651,6 +1657,13 @@ mod tests {
         assert!(ensure_teams_url("https://conv-euno-06-prod-aks.conv.skype.com/conv/1").is_err());
         assert!(ensure_teams_url("https://evil.example/?x=.teams.microsoft.com").is_err());
         assert!(ensure_teams_url("http://api.flightproxy.teams.microsoft.com/x").is_err());
+        for disguised in [
+            "https://evil.example\\.teams.microsoft.com/x",
+            "https://evil.example#.teams.microsoft.com",
+            "https://user@api.flightproxy.teams.microsoft.com/x",
+        ] {
+            assert!(ensure_teams_url(disguised).is_err(), "{disguised}");
+        }
     }
 
     #[test]

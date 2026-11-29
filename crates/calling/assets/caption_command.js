@@ -2,6 +2,7 @@ let authz;
 try {
   authz = await fetch('https://teams.cloud.microsoft/api/authsvc/v1.0/authz', {
     method: 'POST',
+    redirect: 'error',
     headers: {Authorization: 'Bearer ' + token},
   });
 } catch (error) {
@@ -21,6 +22,7 @@ let response;
 try {
   response = await fetch(args.url, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       Authorization: 'Bearer ' + recorder.token,
       'X-Skypetoken': skypeToken,
