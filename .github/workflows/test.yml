@@ -28,7 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          sparse-checkout: .github/scripts
+          # test_manual_releases.py reads the release workflow, packaging and updater sources.
+          sparse-checkout: |
+            .github
+            packaging/linux
+            crates/app-base/src
+            crates/app/src/settings
 
       - name: Tests
         run: cd .github/scripts && python3 -m unittest -v

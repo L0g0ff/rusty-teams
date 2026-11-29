@@ -153,7 +153,7 @@ pub use emoticon_tags::{EmoticonTag, emoticon_tags};
 pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine};
 pub use error::{Error, Result};
 pub use events::CoreEvent;
-pub use external_image::external_image_url;
+pub use external_image::{card_asset_url, download_card_asset, external_image_url};
 pub use folders::{
     BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSource,
     store_section_settings, stored_section_settings,

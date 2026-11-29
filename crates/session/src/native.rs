@@ -41,6 +41,7 @@ struct HeldToken {
 /// Sends requests from Rust; the app tab is asked only for an access token, which stays in memory until shortly before it expires.
 pub(crate) struct NativeHttp {
     client: reqwest::Client,
+    credentialed: reqwest::Client,
     tokens: Mutex<HashMap<TokenKey, HeldToken>>,
     max_bytes: u64,
 }
@@ -51,6 +52,11 @@ impl NativeHttp {
         let client = reqwest::Client::builder().timeout(timeout).build().ok()?;
         Some(NativeHttp {
             client,
+            credentialed: reqwest::Client::builder()
+                .timeout(timeout)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .ok()?,
             tokens: Mutex::new(HashMap::new()),
             max_bytes,
         })
@@ -145,13 +151,19 @@ impl NativeHttp {
         request: &Request,
         credential: Option<&(App, String)>,
     ) -> reqwest::Result<ApiResponse> {
-        let mut builder = self.client.request(method(request.method), &request.url);
+        let credential = credential.filter(|_| !request.anonymous);
+        let client = if credential.is_some() {
+            &self.credentialed
+        } else {
+            &self.client
+        };
+        let mut builder = client.request(method(request.method), &request.url);
         let mut has_content_type = false;
         for (name, value) in &request.headers {
             has_content_type |= name.eq_ignore_ascii_case("content-type");
             builder = builder.header(name, value);
         }
-        if let Some((app, token)) = credential.filter(|_| !request.anonymous) {
+        if let Some((app, token)) = credential {
             builder = builder
                 .bearer_auth(token)
                 .header("Origin", app.origins()[0]);
@@ -168,6 +180,16 @@ impl NativeHttp {
             builder = builder.header(reqwest::header::CONTENT_LENGTH, 0);
         }
         let response = builder.send().await?;
+        if credential.is_some()
+            && response.status().is_redirection()
+            && response.headers().contains_key("Location")
+        {
+            return Ok(ApiResponse {
+                status: 0,
+                body: Value::String("credentialed redirect refused".into()),
+                retry_after: None,
+            });
+        }
         let status = response.status().as_u16();
         let retry_after = response
             .headers()

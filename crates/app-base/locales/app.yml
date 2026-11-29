@@ -824,63 +824,12 @@ install:
   updates_title:
     en: Updates
     de: Updates
-  updates_detail:
-    en: "%{version}. An installed copy updates itself. Other copies open the release page"
-    de: "%{version}. Eine Installation aktualisiert sich. Sonst öffnet sich die Release-Seite"
-  updates_detail_dev:
-    en: "%{version}. This build does not look for releases"
-    de: "%{version}. Dieser Build sucht nicht nach Releases"
-  updates_dev_build:
-    en: This build does not look for releases
-    de: Dieser Build sucht nicht nach Releases
-  check_now:
-    en: Check now
-    de: Jetzt prüfen
-  update_checking:
-    en: Checking for updates...
-    de: Suche nach Updates...
-  auto_updates:
-    en: Updates
-    de: Updates
-  auto_updates_detail:
-    en: Look for new releases. An installed copy updates itself; other copies open the release page
-    de: Nach neuen Releases suchen. Eine Installation aktualisiert sich, sonst öffnet sich die Release-Seite
-  update_available_title:
-    en: Update available
-    de: Update verfügbar
-  update_available_body:
-    en: "Rusty Teams %{version} is available. You have %{current}."
-    de: "Rusty Teams %{version} ist verfügbar. Installiert ist %{current}."
-  update_now:
-    en: Update
-    de: Aktualisieren
-  update_downloading:
-    en: "Downloading %{version}... %{percent}%"
-    de: "%{version} wird heruntergeladen... %{percent} %"
-  hide:
-    en: Hide
-    de: Ausblenden
-  update_ready_title:
-    en: Update ready
-    de: Update bereit
-  update_ready_body:
-    en: "%{version} is downloaded. Restart Rusty Teams to finish the update."
-    de: "%{version} ist heruntergeladen. Starte Rusty Teams neu, um das Update abzuschliessen."
-  later:
-    en: Later
-    de: Später
-  restart_now:
-    en: Restart now
-    de: Jetzt neu starten
+  updates_manual_detail:
+    en: Download and install updates manually from the fork’s releases page.
+    de: Updates manuell von der Release-Seite des Forks herunterladen und installieren.
   open_release:
-    en: Open release
-    de: Release öffnen
-  up_to_date:
-    en: Rusty Teams is up to date
-    de: Rusty Teams ist aktuell
-  update_failed:
-    en: "Update check failed: %{detail}"
-    de: "Update-Prüfung fehlgeschlagen: %{detail}"
+    en: Open releases
+    de: Releases öffnen
 calls:
   notice:
     not_connected:

@@ -8,7 +8,7 @@ Cross-compile from WSL with `cargo-xwin`. Verified 2026-10-07 on `spikes/gpui-li
 |---|---|
 | Build spike | `scripts/build-windows.sh` |
 | Build app | `scripts/build-windows.sh crates/app teams` (arg 2 = binary name) |
-| Deploy app | `scripts/deploy-windows.sh`: copies the exe to `%LOCALAPPDATA%\Programs\ms-teams-linux\update\`. The running app swaps itself when idle, or on click in the status bar |
+| Deploy app | Close the app, then replace `%LOCALAPPDATA%\Programs\ms-teams-linux\teams.exe` with the new exe. There is no self-update |
 | Output | `<crate>/target/x86_64-pc-windows-msvc/release/<name>.exe` (`CARGO_TARGET_DIR` overrides, default `<crate>/target`) |
 | Copy to Windows | `cp <exe> /mnt/c/Users/$USER/Desktop/` (never run from `\\wsl.localhost`) |
 | Run | double-click, or `cmd.exe /c start "" C:\path\app.exe` |

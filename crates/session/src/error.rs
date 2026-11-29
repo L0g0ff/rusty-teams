@@ -4,6 +4,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("request destination not allowed for Teams credentials")]
+    CredentialDestination,
     #[error("no browser on {endpoint}: {reason}")]
     NoBrowser { endpoint: String, reason: String },
     #[error("no open Teams or Outlook tab in the browser")]

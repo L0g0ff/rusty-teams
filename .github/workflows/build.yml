@@ -4,12 +4,8 @@
 # artifacts.
 name: Build
 
-# Builds run for tags (the release assets); pushes are tested in test.yml.
-# A `v*` tag also publishes a GitHub release; a tag with `-` (v0.2.0-rc.1) is a pre-release.
-# nightly.yml starts it with workflow_dispatch on a nightly tag.
+# Dispatch on a v* tag to publish a fork release. Tags with a hyphen are pre-releases.
 on:
-  push:
-    tags: ['*']
   workflow_dispatch:
 
 permissions:
@@ -61,7 +57,7 @@ jobs:
           path: target/release/teams
           if-no-files-found: error
 
-      # nfpm builds the deb and rpm, zsync the AppImage's .zsync; desktop-file-utils
+      # nfpm builds the deb and rpm; desktop-file-utils
       # and appstream validate the metadata. AppImage tooling is downloaded by
       # package.sh at pinned digests.
       - name: Install packaging tools
@@ -69,7 +65,7 @@ jobs:
           NFPM_VERSION: 2.48.0
           NFPM_SHA256: 787af76e172dd5fc7cedf4d7c5a090a2f62be9001557a4db1103e270f90ddefd
         run: |
-          sudo apt-get install --no-install-recommends -y zsync desktop-file-utils appstream
+          sudo apt-get install --no-install-recommends -y desktop-file-utils appstream
           curl -fsSL -o "$RUNNER_TEMP/nfpm.deb" \
             "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_amd64.deb"
           echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.deb" | sha256sum -c -
@@ -81,7 +77,7 @@ jobs:
           RUSTY_TEAMS_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: packaging/linux/package.sh --skip-build --formats "appimage deb rpm"
 
-      # deb, rpm, AppImage and its .zsync. Uploaded before Arch and Flatpak, so a
+      # deb, rpm and AppImage. Uploaded before Arch and Flatpak, so a
       # later failure leaves these artifacts in the run.
       - uses: actions/upload-artifact@v7
         with:
@@ -215,7 +211,7 @@ jobs:
     needs: [linux, windows, windows-arm, macos]
     # A failed platform must not hide the artifacts the other jobs already uploaded.
     # The job stays red afterwards when an expected asset is missing.
-    if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v')
+    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'L0g0ff/rusty-teams' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -287,8 +283,6 @@ jobs:
           if [[ -f dist/teams-linux-amd64/teams ]]; then
             chmod +x dist/teams-linux-amd64/teams
             tar -czf "release/rusty-teams-$ver-linux-amd64.tar.gz" -C dist/teams-linux-amd64 teams
-            # The bare binary is what the Linux self-update downloads (release_feed.rs).
-            cp dist/teams-linux-amd64/teams "release/rusty-teams-$ver-linux-amd64"
           else
             missing+=("linux-amd64")
           fi
@@ -298,7 +292,6 @@ jobs:
           shopt -s nullglob
           packages=(dist/teams-linux-packages/*)
           if (( ${#packages[@]} )); then
-            # deb, rpm, AppImage and its .zsync. The AppImage update information looks for that .zsync name.
             cp "${packages[@]}" release/
           else
             missing+=("linux-packages")

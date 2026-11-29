@@ -50,7 +50,7 @@ use crate::settings::{SettingsDialog, SettingsDialogEvent};
 use crate::settings_section::SettingsSection;
 use crate::sidebar_model::Step;
 use crate::theme;
-use crate::updater::{self, IdleInputs, UpdateStatus};
+use crate::updater::UpdateStatus;
 use crate::user_activity::{self, UserInput};
 use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
@@ -141,40 +141,6 @@ fn jump_to_quoted(message_id: String, cx: &mut App) {
         }
     });
 }
-
-#[cfg(windows)]
-fn watch_releases(running_tag: &'static str, cx: &mut App) {
-    use app_base::release_feed;
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(release_feed::FIRST_CHECK_DELAY)
-            .await;
-        loop {
-            let allowed = cx.update(|cx| crate::linux_update::enabled(cx));
-            if !allowed {
-                cx.background_executor()
-                    .timer(release_feed::CHECK_INTERVAL)
-                    .await;
-                continue;
-            }
-            let Some(paths) = updater::current_paths() else {
-                return;
-            };
-            let fetch = cx.update(|cx| release_feed::fetch_update(running_tag, paths, cx));
-            match fetch.await {
-                Ok(Some(tag)) => log::info!("release {tag} downloaded for the next restart"),
-                Ok(None) => {}
-                Err(error) => log::warn!("release check failed: {error}"),
-            }
-            cx.background_executor()
-                .timer(release_feed::CHECK_INTERVAL)
-                .await;
-        }
-    })
-    .detach();
-}
-
-const DEMO_UPDATE_VARIABLE: &str = "TEAMS_DEMO_UPDATE";
 
 /// Entities created with the first main window that a reopened one takes over.
 #[derive(Clone)]
@@ -483,9 +449,6 @@ impl AppShell {
         shell
             .state
             .update(cx, |state, cx| state.refresh_connection_banner(cx));
-        if shell.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some() {
-            shell.update = UpdateStatus::Ready;
-        }
         let Startup {
             switcher_query,
             composer_text,
@@ -520,83 +483,7 @@ impl AppShell {
                 });
             });
         }
-        #[cfg(any(windows, target_os = "linux"))]
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(updater::POLL_INTERVAL).await;
-                if this
-                    .update_in(cx, |this, window, cx| this.poll_update(window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-        // Linux asks before downloading (`linux_update`); Windows downloads quietly.
-        #[cfg(windows)]
-        if let Some(running_tag) = app_base::version::release_tag() {
-            watch_releases(running_tag, cx);
-        }
         shell
-    }
-
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-    fn poll_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(
-            self.update,
-            UpdateStatus::Failed(_) | UpdateStatus::Installing
-        ) {
-            return;
-        }
-        let Some(paths) = updater::current_paths() else {
-            return;
-        };
-        if self.update == UpdateStatus::UpToDate {
-            if !updater::check(&paths) {
-                return;
-            }
-            self.update = UpdateStatus::Ready;
-            let update_exe = paths.update_exe.clone();
-            cx.background_spawn(async move { updater::prescan(&update_exe) })
-                .detach();
-        }
-        let conversation = self.conversation.read(cx);
-        let idle = updater::is_idle(IdleInputs {
-            window_active: window.is_window_active(),
-            composer_empty: conversation.composer_is_empty(cx),
-            send_in_flight: conversation.send_in_flight(),
-            in_call: self.state.read(cx).call.is_some(),
-        });
-        // On Linux only the user restarts: the update dialog or the title bar button.
-        if idle && cfg!(not(target_os = "linux")) {
-            self.restart_into_update(cx);
-        }
-        cx.notify();
-    }
-
-    fn restart_into_update(&mut self, cx: &mut Context<Self>) {
-        if self.update == UpdateStatus::Installing {
-            return;
-        }
-        let Some(paths) = updater::current_paths() else {
-            return;
-        };
-        self.update = UpdateStatus::Installing;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { updater::install_and_relaunch(&paths) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => cx.quit(),
-                    Err(message) => this.update = UpdateStatus::Failed(message),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn apply_open_target(&mut self, cx: &mut Context<Self>) {
@@ -1144,10 +1031,7 @@ impl Render for AppShell {
             crate::active_appearance::current(cx).app_icon,
             mode_label(state.mode),
             [
-                update_button(
-                    &self.update,
-                    cx.listener(|this, _, _, cx| this.restart_into_update(cx)),
-                ),
+                update_button(&self.update, |_, _, _| {}),
                 Some(settings_more_button(&self.state)),
                 own_status_button(&self.state, state),
             ]

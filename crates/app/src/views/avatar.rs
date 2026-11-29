@@ -1,4 +1,4 @@
-use crate::views::image_memory::bounded;
+use crate::views::image_memory::card_asset;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -124,14 +124,14 @@ pub fn bot_avatar(identity: &BotIdentity, size: f32) -> AnyElement {
         let name = identity.name.clone();
         move || initials_circle(&name, &name, size, false, INITIALS_RATIO).into_any_element()
     };
-    match &identity.icon_url {
-        Some(url) => div()
+    match identity.icon_url.as_deref().and_then(card_asset) {
+        Some(source) => div()
             .size(px(size))
             .flex_none()
             .rounded_full()
             .overflow_hidden()
             .child(
-                img(bounded(url.clone()))
+                img(source)
                     .size_full()
                     .rounded_full()
                     .object_fit(ObjectFit::Cover)

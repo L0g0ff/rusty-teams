@@ -82,7 +82,7 @@
 
 **App**
 - Dark theme, opens instantly from the cache
-- Windows downloads a newer release quietly and restarts when idle. Linux under `~/.local` asks first. Other installs open the release page. Flatpak does not check.
+- Updates are manual on every platform. Settings > General opens the fork’s releases page.
 - Single instance: a second start brings the window to the front
 - Guest orgs: the avatar menu lists every org of your account (home and guest tenants) with unread counts; picking one restarts on it with its own cache. Messages from the other orgs show as toasts
 
@@ -94,7 +94,7 @@
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Download | `.exe` | `.tar.gz`, self-installs to the app menu | `.app` (Apple Silicon, macOS 14+) |
 | Tray icon | Yes | StatusNotifierItem | Menu bar |
-| Updates | Quiet download, idle restart | Asks when installed under `~/.local`; otherwise opens the release page | Opens the release page |
+| Updates | Manual download | Manual download | Manual download |
 
 <details>
 <summary><b>Sign-in on Linux and macOS</b></summary>
@@ -113,7 +113,7 @@
 <summary><b>Linux details</b></summary>
 
 - **Install:** on first start the app offers to install itself to `~/.local/share/rusty-teams/teams` and adds it to the application menu. Settings > General can install, replace or remove it.
-- **Updates:** a release build installed under `~/.local` asks, then downloads and restarts. Other copies open the release page. Flatpak does not check.
+- **Updates:** download the replacement from the fork and install it manually. The app does not check for updates, download them, or apply staged files.
 - **Tray:** KDE Plasma natively, GNOME with the AppIndicator extension. "Show icon in the tray" plus "On close, keep the application running" keeps the app in the tray.
 - **Window id:** `rusty-teams`, for window manager rules.
 - **Emoji:** a bundled Noto Color Emoji font, so they look the same on every distro.
@@ -131,9 +131,9 @@ The remaining gaps are planned, see [ROADMAP.md](ROADMAP.md).
 
 ## Quick start
 
-Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
+Download the build for your platform from the [fork’s releases](https://github.com/L0g0ff/rusty-teams/releases) and sign in with your work account. If no release is published, build from source below.
 
-Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>`. A nightly updates to newer nightlies and then to the next release; a release build never offers nightlies.
+To publish in `L0g0ff/rusty-teams`, tag a fork commit that contains this workflow, then dispatch Build manually: `gh workflow run build.yml --repo L0g0ff/rusty-teams --ref v0.1.0`. Pushing that tag alone does not publish a release.
 
 Or build it yourself:
 

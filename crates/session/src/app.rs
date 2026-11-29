@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum App {
@@ -21,6 +22,15 @@ impl App {
         match self {
             App::Teams => "https://teams.cloud.microsoft/",
         }
+    }
+
+    pub fn owns_url(self, url: &str) -> bool {
+        Url::parse(url).ok().is_some_and(|url| {
+            url.scheme() == "https"
+                && self
+                    .origins()
+                    .contains(&url.origin().ascii_serialization().as_str())
+        })
     }
 
     /// A static page on the app origin: keeps the MSAL cache reachable without running the app.
@@ -60,12 +70,7 @@ pub struct Target {
 
 pub fn find_app_tab(targets: &[Target], app: App) -> Option<&Target> {
     targets.iter().find(|target| {
-        target.kind == "page"
-            && target.websocket_url.is_some()
-            && app
-                .origins()
-                .iter()
-                .any(|origin| target.url.starts_with(origin))
+        target.kind == "page" && target.websocket_url.is_some() && app.owns_url(&target.url)
     })
 }
 

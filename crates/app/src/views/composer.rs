@@ -26,9 +26,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
     CODE_HEADER_MARK, Draft, DraftLine, Edit, EnterKeyBehavior, FileReference, FormatState,
-    LineKind, LinkPreview, MarkKind, MentionCandidate, MentionInput, OBJECT_MARK, SizeStep,
-    TABLE_MARK, TableEdit, TypingStyle, UpArrowBehavior, UploadedFile, changed_span, has_markdown,
-    link_url, map_offset, reverse_edits,
+    LineKind, MarkKind, MentionCandidate, MentionInput, OBJECT_MARK, SizeStep, TABLE_MARK,
+    TableEdit, TypingStyle, UpArrowBehavior, UploadedFile, changed_span, has_markdown, link_url,
+    map_offset, reverse_edits,
 };
 
 mod attach_menu;
@@ -68,7 +68,7 @@ use super::draft_style::draft_style;
 use super::emoji_popup::{self, EmojiPopup};
 use super::format_toolbar::{self, ButtonState, FormatButton};
 use super::fun_picker::{FunPicker, FunPickerEvent};
-use super::link_preview::{ComposeLink, draft_link, link_preview_card, meeting_join_chip};
+use super::link_preview::meeting_join_chip;
 use super::widgets::{icon, symbol};
 use crate::app_state::AppState;
 use crate::data::Directory;
@@ -89,7 +89,6 @@ const MIN_ROWS: usize = 1;
 const MAX_ROWS: usize = 8;
 const MENTION_DEBOUNCE: Duration = Duration::from_millis(150);
 const MENTION_LIMIT: usize = 8;
-const LINK_PREVIEW_DEBOUNCE: Duration = Duration::from_millis(600);
 const MENTION_QUERY_MAX_CHARS: usize = 32;
 const MENTION_QUERY_MAX_WORDS: usize = 3;
 const POPUP_WIDTH: f32 = 380.;
@@ -264,7 +263,6 @@ pub struct Composer {
     scheduling_for: Option<String>,
     draft_before_edit: Option<(Outgoing, Vec<u64>)>,
     pending_anchors: HashMap<u64, usize>,
-    link: ComposeLink,
     fun_picker: Entity<FunPicker>,
     tables: TableViews,
     table_counter: usize,
@@ -287,7 +285,7 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -480,11 +478,6 @@ impl Composer {
             this.redirect_caret_from_table(window, cx);
             cx.notify();
         });
-        let image_observer = cx.observe(&app, |this, _, cx| {
-            if this.link_image_pending(cx) {
-                cx.notify();
-            }
-        });
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
         let decorations = input.update(cx, |state, cx| {
@@ -543,7 +536,6 @@ impl Composer {
             scheduling_for: None,
             draft_before_edit: None,
             pending_anchors: HashMap::new(),
-            link: ComposeLink::default(),
             fun_picker,
             tables: TableViews::default(),
             table_counter: 0,
@@ -565,7 +557,7 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
-            _subscriptions: [subscription, observer, image_observer, picker_subscription],
+            _subscriptions: [subscription, observer, picker_subscription],
         }
     }
 
@@ -582,7 +574,6 @@ impl Composer {
             self.update_emoji(cx);
             self.update_mention(cx);
             self.update_slash(cx);
-            self.update_link_preview(cx);
             self.schedule_draft_save(cx);
             cx.emit(ComposerEvent::Edited);
         }
@@ -1634,96 +1625,17 @@ impl Composer {
         cx.notify();
     }
 
-    fn update_link_preview(&mut self, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
-            self.link.reset();
-            return;
-        }
-        let draft = self.current_draft(cx);
-        let meeting = teams_core::meeting_link_in_html(&draft.to_html());
-        if let Some(url) = self.link.observe(draft_link(&draft), draft.is_blank()) {
-            self.fetch_link_preview(url, cx);
-        }
-        self.link.meeting = meeting;
-        cx.notify();
-    }
-
-    fn fetch_link_preview(&mut self, url: String, cx: &mut Context<Self>) {
-        let (demo, engine) = {
-            let state = self.app.read(cx);
-            (state.mode.demo, state.engine.clone())
-        };
-        if demo {
-            let preview = crate::demo::link_preview(&url);
-            self.finish_link_preview(&url, preview, cx);
-            return;
-        }
-        let Some(engine) = engine else {
-            return;
-        };
-        self.link.lookup = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LINK_PREVIEW_DEBOUNCE).await;
-            let task_url = url.clone();
-            let receiver = runtime::spawn(async move { engine.link_preview_for(&task_url).await });
-            if let Ok(Ok(preview)) = receiver.await {
-                this.update(cx, |this, cx| this.finish_link_preview(&url, preview, cx))
-                    .ok();
-            }
-        }));
-    }
-
-    fn finish_link_preview(
-        &mut self,
-        url: &str,
-        preview: Option<LinkPreview>,
-        cx: &mut Context<Self>,
-    ) {
-        let image = preview.as_ref().and_then(LinkPreview::image);
-        if !self.link.apply(url, preview) {
-            return;
-        }
-        if let Some(image) = image {
-            self.app
-                .update(cx, |state, cx| state.request_images(vec![image], cx));
-        }
-        cx.notify();
-    }
-
-    fn link_image_pending(&self, cx: &App) -> bool {
-        self.link
-            .shown()
-            .and_then(LinkPreview::image)
-            .is_some_and(|image| self.app.read(cx).directory.image(&image.url).is_none())
-    }
-
     fn render_meeting_chip(&self) -> Option<Div> {
-        let url = self.link.meeting.clone()?;
+        if self.editing.is_some() {
+            return None;
+        }
+        let url = teams_core::meeting_link_in_html(&self.draft.to_html())?;
         Some(
             h_flex()
                 .w_full()
                 .mb(px(6.))
                 .child(meeting_join_chip("composer-meeting-join".to_owned(), url)),
         )
-    }
-
-    fn render_link_preview(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let preview = self.link.shown()?;
-        let composer = cx.weak_entity();
-        let close: super::link_preview::CloseHandler = Rc::new(move |_, cx| {
-            composer
-                .update(cx, |this, cx| {
-                    this.link.dismiss();
-                    cx.notify();
-                })
-                .ok();
-        });
-        Some(div().w_full().mb(px(6.)).child(link_preview_card(
-            preview,
-            "composer-link-preview".to_owned(),
-            &self.app.read(cx).directory,
-            true,
-            Some(close),
-        )))
     }
 
     fn popup_is_open(&self) -> bool {
@@ -1827,7 +1739,6 @@ impl Composer {
             self.discard_uploaded(dropped, cx);
             self.remove_orphan_image_tokens(window, cx);
             self.reply = None;
-            self.link.reset();
             if self.editing.take().is_some() {
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);
             }
@@ -1951,7 +1862,7 @@ impl Composer {
             mentions,
             reply: self.reply.clone(),
             edit: self.editing.clone(),
-            link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),
+            link_preview: None,
             images: if attachments_apply {
                 self.tray.images_in(&image_ids)
             } else {
@@ -2454,7 +2365,6 @@ impl Composer {
         }
         self.reply = None;
         self.editing = None;
-        self.link.reset();
         self.close_popup();
         self.reset_importance();
         self.close_announcement(window, cx);
@@ -2522,7 +2432,6 @@ impl Composer {
         self.load_draft(outgoing.draft.clone(), content, window, cx);
         self.reply = outgoing.reply.clone();
         self.editing = outgoing.edit.clone();
-        self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
@@ -2550,7 +2459,6 @@ impl Composer {
         self.load_draft(draft, content, window, cx);
         self.update_emoji(cx);
         self.update_mention(cx);
-        self.update_link_preview(cx);
         for (name, bytes) in pictures {
             let ids = self.add_pending(std::slice::from_ref(&name), cx);
             let Some(&id) = ids.first() else {
@@ -2573,7 +2481,6 @@ impl Composer {
         self.mention_inputs.clear();
         self.update_emoji(cx);
         self.update_mention(cx);
-        self.update_link_preview(cx);
         cx.notify();
     }
 
@@ -3604,7 +3511,6 @@ impl Render for Composer {
             .children(self.render_urgent_banner(cx))
             .children(self.render_audience_hint())
             .children(self.render_meeting_chip())
-            .children(self.render_link_preview(cx))
             .child(
                 div()
                     .relative()
@@ -5491,6 +5397,24 @@ mod tests {
                 .unwrap()
             });
             (handle, composer)
+        }
+
+        #[gpui_kit::test]
+        fn draft_links_stay_in_the_message_without_a_preview(cx: &mut TestAppContext) {
+            let (handle, composer) = demo_composer(cx);
+            cx.update_window(handle, |_, window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_text("[docs](https://example.com/draft-only)", window, cx);
+                    let outgoing = composer.compose(cx);
+                    assert!(outgoing.link_preview.is_none());
+                    assert!(
+                        outgoing
+                            .html()
+                            .contains("href=\"https://example.com/draft-only\"")
+                    );
+                });
+            })
+            .unwrap();
         }
 
         fn small_png(directory: &std::path::Path) -> std::path::PathBuf {

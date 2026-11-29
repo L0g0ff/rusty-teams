@@ -86,6 +86,9 @@ pub fn skype_fetch_answer(answer: Value) -> ApiResponse {
 
 impl CsaTransport for SkypeTokenTransport {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
+        if !self.scope.allows_http_destination(&request.url) {
+            return Err(session::Error::CredentialDestination.into());
+        }
         let answer = self
             .session
             .run_with_token(

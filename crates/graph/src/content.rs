@@ -15,6 +15,15 @@ impl Graph {
     pub async fn download_hosted_content(&self, url: &str) -> Result<Photo> {
         ensure_graph_url(url)?;
         let scope = hosted_content_scope(url).ok_or(Error::ForeignNextLink)?;
+        if let Some(metadata) = thumbnail_metadata_url(url) {
+            // `/content` answers 302; credentialed redirects are refused, so read the
+            // pre-authenticated image URL and fetch it without the bearer.
+            let answer = self.session().send(Request::get(metadata), &scope).await?;
+            let image = answer.body["url"]
+                .as_str()
+                .ok_or_else(|| Error::Decode("thumbnail has no url".into()))?;
+            return self.download_external_image(image).await;
+        }
         let request = Request::binary_get(url);
         let answer = self
             .session()
@@ -33,6 +42,13 @@ impl Graph {
             .await?;
         decode_binary(url, answer)
     }
+}
+
+fn thumbnail_metadata_url(url: &str) -> Option<&str> {
+    url.strip_prefix(GRAPH)?
+        .starts_with(SHARES_PATH)
+        .then(|| url.strip_suffix("/content"))?
+        .filter(|metadata| metadata.contains("/thumbnails/"))
 }
 
 pub fn hosted_content_scope(url: &str) -> Option<Scope> {
@@ -67,5 +83,10 @@ mod tests {
             "Files.ReadWrite.All"
         );
         assert!(hosted_content_scope("https://graph.microsoft.com/v1.0/me").is_none());
+        assert_eq!(
+            thumbnail_metadata_url(thumbnail),
+            Some("https://graph.microsoft.com/v1.0/shares/u!aHR0cA/driveItem/thumbnails/0/large")
+        );
+        assert!(thumbnail_metadata_url(channel).is_none());
     }
 }

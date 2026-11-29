@@ -1,4 +1,5 @@
-(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant}) => {
+(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant, appOrigins}) => {
+  if (appOrigins && !appOrigins.includes(location.origin)) return {noToken: true};
   const fresh = (expires) => expires > Date.now() + marginMs;
   const normalize = (value) => value.toLowerCase().replace(/\/\/+(?=[^/]*$)/, '/');
   const covers = (value, name) => value === name || value === name + '.all';
@@ -72,7 +73,7 @@
       }
       try {
         const response = await fetch(`https://login.microsoftonline.com/${tenant || homeTenant(refreshToken) || 'organizations'}/oauth2/v2.0/token`,
-          {method: 'POST', body: form});
+          {method: 'POST', body: form, redirect: 'error'});
         const answer = await response.json();
         if (!response.ok) { refreshError = [answer.error || `HTTP ${response.status}`, (answer.error_description || '').split(/\r?\n/)[0]].filter(Boolean).join(': '); continue; }
         const scopes = (answer.scope || '').split(' ');
@@ -85,9 +86,10 @@
     }
     return {token, refreshError};
   };
-  const {token, refreshError} = await acquire(resource, scope);
+  const needsToken = !requests.length || requests.some(request => !request.anonymous);
+  const {token, refreshError} = needsToken ? await acquire(resource, scope) : {};
   const page = {visibility: document.visibilityState, plain, sealed: sealed.length, opened};
-  if (!token) return {noToken: true, refreshError, page};
+  if (needsToken && !token) return {noToken: true, refreshError, page};
   const exchange = (request) => new Promise((resolve) => {
     const separator = '\u001e';
     const {handshake, invocations, doneTypes, timeoutMs} = request.signalr;
@@ -102,10 +104,12 @@
     };
     const timer = setTimeout(() => finish(504), timeoutMs);
     try {
-      socket = new WebSocket(request.url + (request.url.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(token));
-    } catch (error) {
+      const destination = new URL(request.url);
+      destination.searchParams.set('access_token', token);
+      socket = new WebSocket(destination);
+    } catch {
       clearTimeout(timer);
-      resolve({status: 0, body: String(error)});
+      resolve({status: 0, body: 'could not open Teams socket'});
       return;
     }
     socket.onopen = () => socket.send(handshake + separator);
@@ -186,6 +190,8 @@
       }
       const response = await fetch(request.url, {
         method: request.method,
+        redirect: request.anonymous ? 'follow' : 'error',
+        credentials: request.anonymous ? 'omit' : 'same-origin',
         headers: request.anonymous ? request.headers : {Authorization: 'Bearer ' + token, ...request.headers},
         body: request.bodyBase64 ? Uint8Array.from(atob(request.bodyBase64), (character) => character.charCodeAt(0)) : requestBody,
       });

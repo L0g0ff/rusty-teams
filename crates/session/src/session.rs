@@ -149,6 +149,12 @@ impl Session {
     }
 
     pub async fn batch(&self, requests: &[Request], scope: &Scope) -> Result<Vec<ApiResponse>> {
+        if !requests.iter().all(|request| scope.allows_request(request)) {
+            return Err(Error::CredentialDestination);
+        }
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut results: Vec<Option<ApiResponse>> = vec![None; requests.len()];
         let mut pending: Vec<usize> = (0..requests.len()).collect();
         let mut forced_here = false;
@@ -279,10 +285,10 @@ impl Session {
         scope: &Scope,
         search: &mut TokenSearch,
     ) -> Result<Option<Vec<ApiResponse>>> {
-        let payload = self.payload(requests, scope);
-        let expression = format!("({})({payload})", FETCH_SCRIPT.as_str());
         let has_write = requests.iter().any(|request| request.method != Method::Get);
         for app in App::ALL {
+            let payload = self.payload(app, requests, scope);
+            let expression = format!("({})({payload})", FETCH_SCRIPT.as_str());
             let outcome = match self.evaluate_in(app, &expression).await {
                 Ok(Some(value)) => value,
                 Ok(None) => continue,
@@ -318,7 +324,7 @@ impl Session {
         Ok(None)
     }
 
-    fn payload(&self, requests: &[&Request], scope: &Scope) -> String {
+    fn payload(&self, app: App, requests: &[&Request], scope: &Scope) -> String {
         let wire: Vec<WireRequest> = requests.iter().map(|&request| request.into()).collect();
         json!({
             "requests": wire,
@@ -330,6 +336,7 @@ impl Session {
             "maxBytes": MAX_DOWNLOAD_BYTES,
             "forceRefresh": self.force_refresh.load(Ordering::SeqCst),
             "tenant": self.tenant(),
+            "appOrigins": app.origins(),
         })
         .to_string()
     }
@@ -430,6 +437,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_out_of_scope_batches_before_opening_a_tab() {
+        let session = Session::with_transport(
+            Arc::new(HoldRecorder::default()),
+            SessionConfig {
+                token_wait: Duration::ZERO,
+                ..SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let requests = [
+            Request::get("https://graph.microsoft.com/v1.0/me"),
+            Request::get("https://example.invalid/resource"),
+        ];
+        let error = session
+            .batch(&requests, &Scope::graph("User.Read"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "request destination not allowed for Teams credentials"
+        );
+    }
+
+    #[tokio::test]
     async fn tab_hold_releases_the_tab_when_dropped() {
         let recorder = Arc::new(HoldRecorder::default());
         let session = Session::with_transport(recorder.clone(), SessionConfig::default())
@@ -453,9 +485,12 @@ mod tests {
         let guest = home.in_tenant("AAAA-Guest");
         let request = Request::get("https://graph.microsoft.com/v1.0/me");
         let tenant_of = |session: &Session| {
-            let payload: Value =
-                serde_json::from_str(&session.payload(&[&request], &Scope::graph("User.Read")))
-                    .unwrap();
+            let payload: Value = serde_json::from_str(&session.payload(
+                App::Teams,
+                &[&request],
+                &Scope::graph("User.Read"),
+            ))
+            .unwrap();
             payload["tenant"].clone()
         };
         assert_eq!(tenant_of(&home), Value::Null);
